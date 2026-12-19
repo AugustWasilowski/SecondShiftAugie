@@ -38,17 +38,20 @@ Guild commands, registered when the daemon connects:
 - `/augie help`
 - `/music prompt`: a Strudel pattern posted publicly with a **Play it in Strudel** link.
   The code travels in the link, so each listener plays it in their own browser and nothing
-  is played on the host. One at a time, with a per-user cooldown.
+  is played on the host. One at a time, with a per-user cooldown. An optional `model`
+  (sonnet, opus, haiku, fable) is honoured only for people in `music.model_choosers`.
 
 `/music` runs the Claude Code CLI (`claude -p`) with no built-in tools, no MCP servers, no
 skills and no user settings, in an empty folder, so a prompt typed in Discord can only ever
-produce text.
+produce text. Each pattern is then parsed, not run, by Strudel's own transpiler
+(`validator/`, Node); on an error Claude gets the message and fixes the code, up to twice.
 
 ## Setup
 
 1. Python 3.11+ and `pip install -r requirements.txt` (`websockets`, `aiohttp`; `post.py`
    needs only the standard library). `/music` also needs the
-   [Claude Code CLI](https://claude.com/claude-code), signed in.
+   [Claude Code CLI](https://claude.com/claude-code), signed in, and Node 18+ with
+   `npm install` run in `validator/`.
 2. In the Discord Developer Portal, create the bot and switch on **Message Content Intent**
    (Bot page, Privileged Gateway Intents) so replies without a ping reach the inbox. Without
    it the daemon falls back to mentions and DMs. Invite it with the `bot` and

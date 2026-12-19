@@ -39,7 +39,9 @@ COMMANDS = [
     {"name": "music", "type": 1,
      "description": "Make a Strudel pattern from a prompt, with a link to play it.",
      "options": [{"type": 3, "name": "prompt", "description": "Describe the music, e.g. dark tribal drums at 90 bpm",
-                  "required": True, "max_length": 300}]},
+                  "required": True, "max_length": 300},
+                 {"type": 3, "name": "model", "description": "Which Claude model writes it (only some people may pick)",
+                  "required": False, "choices": [{"name": n, "value": n} for n in music.MODELS]}]},
 ]
 
 HELP = """**Second Shift Augie** posts project updates from the Claude sessions on Leo.
@@ -238,7 +240,7 @@ class Features:
                 await handler(d, user, opts)
         elif name == "music":
             opts = {o["name"]: o.get("value") for o in data.get("options", [])}
-            await self.cmd_music(d, user, str(opts.get("prompt") or "").strip())
+            await self.cmd_music(d, user, str(opts.get("prompt") or "").strip(), opts.get("model"))
 
     async def cmd_help(self, d, user, opts):
         await self.respond(d, HELP)
@@ -281,11 +283,20 @@ class Features:
         self.log(f"inbox: note from {user.get('username')} ({len(text)} chars)")
         await self.respond(d, "📥 Saved for the Claude sessions on Leo. They'll read it as a note from you.")
 
-    async def cmd_music(self, d, user, prompt):
+    async def cmd_music(self, d, user, prompt, model=None):
         uid = user.get("id")
         if not prompt:
             await self.respond(d, "Tell me what to make, e.g. `/music dark tribal drums at 90 bpm`.")
             return
+        default_model = self.conf.get("music", {}).get("model", "sonnet")
+        if model and model not in music.MODELS:
+            model = None
+        if model and model != default_model:
+            choosers = {augie_config.person(self.conf, p) for p in self.conf.get("music", {}).get("model_choosers", [])}
+            if uid not in choosers:
+                await self.respond(d, f"Picking the model is limited for now; leave `model` empty and I'll use {default_model}.")
+                return
+        model = model or default_model
         wait = self.music_cooldown - (time.time() - self.music_last.get(uid, 0))
         if wait > 0:
             await self.respond(d, f"One at a time: try again in {int(wait) + 1} s.")
@@ -302,9 +313,9 @@ class Features:
             async with self.music_lock:
                 self.music_waiting -= 1
                 started = True
-                self.log(f"music: composing for {user.get('username')}: {prompt[:80]!r}")
+                self.log(f"music: composing for {user.get('username')} with {model}: {prompt[:80]!r}")
                 try:
-                    code = await music.compose(prompt, self.conf)
+                    code = await music.compose(prompt, self.conf, self.log, model=model)
                 except RuntimeError as e:
                     self.log(f"music: failed: {e}")
                     await self.edit_original(d, {"content": f"🎵 Couldn't write that one ({e}). Try again or reword it."})
@@ -312,6 +323,12 @@ class Features:
         finally:
             if not started:
                 self.music_waiting -= 1
+        try:
+            with open(os.path.join(HERE, "music_log.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": now_iso(), "user": user.get("username"), "channel_id": d.get("channel_id"),
+                                    "model": model, "prompt": prompt, "code": code}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
         link = music.strudel_link(code)
         title = next((ln.lstrip("/ ").strip() for ln in code.splitlines() if ln.strip().startswith("//")), "")
         head = f"🎵 **{title or 'New pattern'}**, for {who}: *{prompt[:200]}*"
@@ -320,7 +337,7 @@ class Features:
             body = {"content": head[:1000],
                     "embeds": [{"title": "▶ Play it in Strudel", "url": link,
                                 "description": block[:4096], "color": 0x8E44AD,
-                                "footer": {"text": "Opens strudel.cc in your browser; press play."}}]}
+                                "footer": {"text": f"Written by Claude {model.capitalize()}. Opens strudel.cc in your browser; press play."}}]}
         else:
             body = {"content": f"{head}\nToo long for a link: paste this into https://strudel.cc and press play.\n{block}"[:2000]}
         await self.edit_original(d, body)
