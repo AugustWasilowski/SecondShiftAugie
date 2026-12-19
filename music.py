@@ -51,6 +51,9 @@ def extract_code(text):
     return code[:MAX_CODE]
 
 
+# /music's model choices -> what `claude --model` gets
+MODELS = {"sonnet": "sonnet", "opus": "opus", "haiku": "haiku", "fable": "claude-fable-5-2"}
+
 VALIDATOR = os.path.join(HERE, "validator", "validate.mjs")
 MAX_FIXES = 2
 
@@ -77,10 +80,10 @@ async def check(code):
     return None
 
 
-async def compose(prompt, conf, log=None):
-    """Returns Strudel code for the prompt that Strudel's parser accepts.
-    Raises RuntimeError with a short reason."""
-    code = await write(prompt, conf)
+async def compose(prompt, conf, log=None, model=None):
+    """Returns Strudel code for the prompt that Strudel's parser accepts. model is a key of
+    MODELS (default: config music.model). Raises RuntimeError with a short reason."""
+    code = await write(prompt, conf, model=model)
     for attempt in range(MAX_FIXES + 1):
         error = await check(code)
         if error is None:
@@ -89,19 +92,21 @@ async def compose(prompt, conf, log=None):
             log(f"music: pattern failed to parse (try {attempt + 1}): {error[:160]}")
         if attempt == MAX_FIXES:
             break
-        code = await write(prompt, conf, broken=code, error=error)
+        code = await write(prompt, conf, broken=code, error=error, model=model)
     raise RuntimeError("the pattern kept failing Strudel's parser")
 
 
-async def write(prompt, conf, broken=None, error=None):
+async def write(prompt, conf, broken=None, error=None, model=None):
     """One claude -p run: a new pattern, or a fix of a broken one."""
     m = conf.get("music", {})
+    model = model or m.get("model", "sonnet")
+    model = MODELS.get(model, model)
     exe = os.path.expanduser(m.get("claude_exe", "~/.local/bin/claude.exe"))
     if not os.path.exists(exe):
         raise RuntimeError("the Claude CLI isn't installed where config.json says")
     os.makedirs(WORK_DIR, exist_ok=True)
     args = [exe, "-p",
-            "--model", m.get("model", "sonnet"),
+            "--model", model,
             "--tools", "",                        # no built-in tools at all
             "--strict-mcp-config",                # and no MCP servers
             "--disable-slash-commands",           # no skills
@@ -135,7 +140,13 @@ async def write(prompt, conf, broken=None, error=None):
 if __name__ == "__main__":
     import augie_config
     sys.stdout.reconfigure(encoding="utf-8")
-    code = asyncio.run(compose(" ".join(sys.argv[1:]) or "chill lofi beat", augie_config.load()))
+    argv = sys.argv[1:]
+    model = None
+    if "--model" in argv:
+        i = argv.index("--model")
+        model = argv[i + 1]
+        del argv[i:i + 2]
+    code = asyncio.run(compose(" ".join(argv) or "chill lofi beat", augie_config.load(), print, model=model))
     print(code)
     print()
     print(strudel_link(code))

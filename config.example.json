@@ -13,6 +13,7 @@
   "music": {
     "claude_exe": "~/.local/bin/claude.exe",
     "model": "sonnet",
+    "model_choosers": ["you"],
     "timeout_seconds": 180,
     "user_cooldown_seconds": 30,
     "max_waiting": 3

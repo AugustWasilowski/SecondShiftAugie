@@ -38,7 +38,8 @@ Guild commands, registered when the daemon connects:
 - `/augie help`
 - `/music prompt`: a Strudel pattern posted publicly with a **Play it in Strudel** link.
   The code travels in the link, so each listener plays it in their own browser and nothing
-  is played on the host. One at a time, with a per-user cooldown.
+  is played on the host. One at a time, with a per-user cooldown. An optional `model`
+  (sonnet, opus, haiku, fable) is honoured only for people in `music.model_choosers`.
 
 `/music` runs the Claude Code CLI (`claude -p`) with no built-in tools, no MCP servers, no
 skills and no user settings, in an empty folder, so a prompt typed in Discord can only ever
