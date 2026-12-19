@@ -19,3 +19,5 @@ __pycache__/
 *.pyc
 .idea/
 .vscode/
+music_log.jsonl
+validator/node_modules/

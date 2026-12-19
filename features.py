@@ -304,7 +304,7 @@ class Features:
                 started = True
                 self.log(f"music: composing for {user.get('username')}: {prompt[:80]!r}")
                 try:
-                    code = await music.compose(prompt, self.conf)
+                    code = await music.compose(prompt, self.conf, self.log)
                 except RuntimeError as e:
                     self.log(f"music: failed: {e}")
                     await self.edit_original(d, {"content": f"🎵 Couldn't write that one ({e}). Try again or reword it."})
@@ -312,6 +312,12 @@ class Features:
         finally:
             if not started:
                 self.music_waiting -= 1
+        try:
+            with open(os.path.join(HERE, "music_log.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": now_iso(), "user": user.get("username"), "channel_id": d.get("channel_id"),
+                                    "prompt": prompt, "code": code}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
         link = music.strudel_link(code)
         title = next((ln.lstrip("/ ").strip() for ln in code.splitlines() if ln.strip().startswith("//")), "")
         head = f"🎵 **{title or 'New pattern'}**, for {who}: *{prompt[:200]}*"
