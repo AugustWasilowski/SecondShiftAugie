@@ -1,0 +1,20 @@
+{
+  "app_id": "YOUR_APPLICATION_ID",
+  "guild_id": "THE_SERVER_THE_BOT_WORKS_IN",
+  "channel_id": "THE_CHANNEL_post.py_POSTS_TO",
+  "people": {
+    "you": "YOUR_DISCORD_USER_ID",
+    "teammate": "A_TEAMMATE_USER_ID"
+  },
+  "inbox": {
+    "dm_from": ["you", "teammate"],
+    "ack_reaction": "\ud83d\udce5"
+  },
+  "music": {
+    "claude_exe": "~/.local/bin/claude.exe",
+    "model": "sonnet",
+    "timeout_seconds": 180,
+    "user_cooldown_seconds": 30,
+    "max_waiting": 3
+  }
+}

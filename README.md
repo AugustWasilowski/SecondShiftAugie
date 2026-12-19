@@ -1,74 +1,69 @@
-# SecondShiftAugie Discord Bot
+# Second Shift Augie
 
-AI-powered Discord bot with intelligent conversations and voice responses using VoxCPM TTS and Ollama AI.
+Second Shift Augie is August's Discord bot and alter ego. Claude Code sessions working on
+his projects use it to post progress to a private channel, show what they are working on as
+the bot's status, and read what people send the bot. It is also a small music toy: `/music`
+writes a [Strudel](https://strudel.cc) pattern from a prompt and posts a link that plays it.
 
-## Features
+It is packaged as a Claude Code skill (`SKILL.md`), with small Python scripts beside it.
+The earlier discord.py bot (Ollama chat, VoxCPM voice) is on the
+[`legacy`](https://github.com/AugustWasilowski/SecondShiftAugie/tree/legacy) branch.
 
-- **AI Conversations**: Intelligent responses using Ollama with Qwen2.5 model
-- **Voice Synthesis**: High-quality text-to-speech using VoxCPM
-- **Slash Commands**: Modern Discord command interface
-- **Voice Channel Integration**: Automatic audio playback in voice channels
-- **Graceful Degradation**: Continues working even when AI services are unavailable
+## What it does
 
-## Quick Start
+| Piece | What it is |
+| --- | --- |
+| `post.py` | Posts a message, with optional file attachments, to one fixed channel over the REST API. Stdlib only. Mentions are off unless `--ping <user>` is given. |
+| `presence.py` | The one background daemon. It holds the bot's Gateway connection (so the bot shows online), mirrors `presence_status.json` into its custom status, and hands every event to `features.py`. Resumes and reconnects; a second copy exits at once. |
+| `status.py` | Sets the status line (`status.py "text"`, `--idle`, `--dnd`, `--clear`, `--show`, `--start`) and starts the daemon if it isn't running. |
+| `features.py` | The inbox and the slash commands. |
+| `inbox.py` | Reads the inbox from the command line, marks messages read, replies to one. |
+| `music.py` | Prompt to Strudel code, through `claude -p` with every tool switched off, plus the strudel.cc link. |
+| `SKILL.md` | How Claude sessions use all of the above. |
 
-1. **Install Dependencies**
-   ```bash
-   pip install -r requirements.txt
-   ```
+### Inbox
 
-2. **Configure Environment**
-   ```bash
-   cp .env.template .env
-   # Edit .env with your Discord bot token and channel IDs
-   ```
+An @mention of the bot, a reply to one of its messages, a DM from someone on the allow-list,
+or `/augie note` is appended to `inbox.jsonl`, and the bot reacts 📥. Claude sessions read it
+with `inbox.py`. Messages are stored as notes from people and never run anything: the skill
+tells sessions to bring them to the human, not to act on them.
 
-3. **Prepare Reference Files**
-   - Place your reference audio file at `assets/model.wav`
-   - Place the corresponding transcript at `assets/transcript.txt`
+### Slash commands
 
-4. **Start the Bot**
-   ```bash
-   python run_bot.py
-   ```
+Guild commands, registered when the daemon connects:
 
-## Commands
+- `/augie status`: current status line, uptime and unread inbox count (private reply)
+- `/augie recent`: the bot's last five posts with jump links (private reply)
+- `/augie note text`: leave a note in the inbox
+- `/augie help`
+- `/music prompt`: a Strudel pattern posted publicly with a **Play it in Strudel** link.
+  The code travels in the link, so each listener plays it in their own browser and nothing
+  is played on the host. One at a time, with a per-user cooldown.
 
-The bot uses modern Discord slash commands:
+`/music` runs the Claude Code CLI (`claude -p`) with no built-in tools, no MCP servers, no
+skills and no user settings, in an empty folder, so a prompt typed in Discord can only ever
+produce text.
 
-- `/join` - Join your current voice channel
-- `/play` - Replay the last generated voice response
-- `/leave` - Leave the current voice channel
-- `/help` - Show available commands and usage information
-- `/health` - Show detailed bot and system health status
+## Setup
 
-## Usage
+1. Python 3.11+ and `pip install -r requirements.txt` (`websockets`, `aiohttp`; `post.py`
+   needs only the standard library). `/music` also needs the
+   [Claude Code CLI](https://claude.com/claude-code), signed in.
+2. In the Discord Developer Portal, create the bot and switch on **Message Content Intent**
+   (Bot page, Privileged Gateway Intents) so replies without a ping reach the inbox. Without
+   it the daemon falls back to mentions and DMs. Invite it with the `bot` and
+   `applications.commands` scopes and View Channel, Send Messages, Attach Files, Add Reactions
+   and Read Message History in the channel.
+3. Put the bot token, alone, in a file named `.secret` beside the scripts.
+4. Copy `config.example.json` to `config.json` and fill in the app, server, channel and
+   people ids.
+5. `python post.py --check` to confirm access, then `python status.py --start` to bring the
+   bot online. On Windows a scheduled task that runs `pythonw presence.py` at logon and every
+   10 minutes keeps it up (a second copy exits at once, so it only restarts a dead daemon).
 
-1. Join a voice channel in Discord
-2. Use `/join` to have the bot join your channel
-3. Mention the bot (@SecondShiftAugie) in chat
-4. The bot will respond with both text and AI-generated voice
+`.secret`, `config.json`, the inbox and the daemon's state and log files are in
+`.gitignore`. Never commit the token.
 
-## Configuration
+## Licence
 
-### Required Environment Variables
-
-- `BOT_TOKEN`: Your Discord bot token
-- `CHANNEL_ID`: Discord channel ID where the bot will send messages
-
-### Optional Environment Variables
-
-- `VOICE_CHANNEL_ID`: Default voice channel ID for the bot to join
-- `SAVE_PATH`: Directory for temporary audio files (default: `./temp_audio`)
-
-### VoxCPM Configuration
-
-- `VOXCPM_MODEL_PATH`: Model path or Hugging Face model ID (default: `openbmb/VoxCPM-0.5B`)
-- `VOXCPM_PROMPT_WAV`: Path to reference audio file (default: `assets/model.wav`)
-- `VOXCPM_PROMPT_TEXT`: Path to reference text file (default: `assets/transcript.txt`)
-
-### Ollama AI Configuration
-
-- `OLLAMA_BASE_URL`: Ollama API endpoint (default: `http://localhost:11434`)
-- `OLLAMA_MODEL`: AI model to use (default: `qwen2.5:1.7b`)
-- `SYSTEM_PROMPT_FILE`: System prompt configuration file (default: `ollama_system_prompt.json`)
+MIT, see `LICENSE`.
