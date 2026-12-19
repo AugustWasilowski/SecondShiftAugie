@@ -45,7 +45,7 @@ On success it prints `Sent N message(s): <jump link>`. Give August that link. On
 
 ## Keeping Augie online, with the current task as his status
 
-`presence.py` is a small background daemon that holds one Discord Gateway connection, which is what makes the bot show as online. It mirrors the text in `presence_status.json` into the bot's custom status within a few seconds. A scheduled task (`SecondShiftAugiePresence`) starts it at logon and re-runs it every 10 minutes; a second copy exits at once, so that only restarts it if it died.
+The bot's daemon (`presence.py`) runs **on Max (10.0.0.244) in the Docker container `second-shift-augie`**, always on (`restart: unless-stopped`, plus a watchdog that alerts when it dies). It holds the bot's Discord Gateway connection, which is what makes it show as online, and mirrors the status line into the bot's custom status within a few seconds. On Leo, `config.json` has `"remote": "http://10.0.0.244:47632"`, so `status.py` and `inbox.py` talk to the container's LAN API (key in `.api_key`); their commands are unchanged. `post.py` still posts straight to Discord from Leo.
 
 ```bash
 python ~/.claude/skills/discord-update/status.py "EoA: importing the ruin kit"   # set the status
@@ -57,12 +57,13 @@ python ~/.claude/skills/discord-update/status.py --show                         
 - Set it when the task changes, not on every step: one short line, project and task first, 128 characters at most.
 - Everyone in the bot's servers can read it: no secrets, no personal details, nothing August wouldn't post in the channel.
 - One status for the whole machine. If several sessions set it, the last one wins, so say whose task it is when that isn't obvious.
-- Setting a status starts the daemon if it isn't running. Log: `presence.log`. To stop it for good, end the `pythonw` process and disable the scheduled task.
-- After changing `presence.py`, `features.py`, `music.py` or `config.json`, restart it: stop only the `pythonw` process whose pid is in `presence_alive.json` (check its command line says `presence.py`), then `python status.py --start`. It is the bot's only Gateway connection; never start a second bot process on the same token.
+- `--show` (or `--start`) reports whether the daemon on Max is up; nothing on Leo starts it any more. The old Leo scheduled task `SecondShiftAugiePresence` is disabled; don't re-enable it or run `presence.py` on Leo: it is the bot's only Gateway connection and must run once.
+- The code lives in the GitHub repo `AugustWasilowski/SecondShiftAugie`, checked out on Max at `~/work/SecondShiftAugie`; this skill folder holds the same scripts for Leo's side. To ship a change to the daemon (`presence.py`, `features.py`, `music.py`, `api.py`, `store.py`): commit it to the repo, then on Max `cd ~/work/SecondShiftAugie && git pull && docker compose up -d --build augie`. Max's config, API key and data (status, inbox, logs, `music_log.jsonl`) are in `~/docker/second-shift-augie/`. Logs: `ssh mayorawesome@10.0.0.244 docker logs --tail 50 second-shift-augie`.
+- Max also runs a separate always-on Claude (`claude --channels`, tmux session `ss-channels`) on the same bot token: it chats with you in DMs. It is not this daemon; leave it alone.
 
 ## Inbox: what people sent Augie
 
-The daemon also listens. These go into `inbox.jsonl`, and Augie reacts 📥 so the sender knows it landed:
+The daemon also listens. These go into the inbox on Max (`inbox.py` reads it from Leo), and Augie reacts 📥 so the sender knows it landed:
 
 - an **@mention** of the bot in the Big Shoulder Games server,
 - a **reply** to one of his messages (even without a ping),
@@ -92,4 +93,4 @@ Registered as guild commands in Big Shoulder Games when the daemon connects (it 
 - `/augie help`
 - `/music prompt`: anyone in the server. Augie writes a Strudel pattern for the prompt and posts it publicly with a **▶ Play it in Strudel** link (strudel.cc carries the code in the URL; each listener presses play in their own browser). One at a time, 30 s cooldown per person, at most 3 waiting. Optional `model` (sonnet, opus, haiku, fable) picks which Claude writes it; only people in `config.json` `music.model_choosers` (August) may choose, everyone else gets the default `music.model`. From a shell: `python music.py --model fable "prompt"`.
 
-`/music` runs `music.py`: the Claude Code CLI in print mode (`claude -p`, Sonnet) with **no tools, no MCP servers, no skills and no user settings**, in the empty `music_work/` folder, so a Discord prompt can only ever produce text. Before posting, each pattern is parsed (never run) by Strudel's own transpiler in `validator/` (Node; `npm install` there if `node_modules` is missing); on a parse error Claude gets the error and fixes the code, up to 2 times. Without the validator, patterns are posted unchecked. Nothing is played or run on Leo. Every posted pattern is logged in `music_log.jsonl` (prompt, user, code). Test it from a shell: `python music.py "dark tribal drums at 90 bpm"`.
+`/music` runs `music.py`: the Claude Code CLI in print mode (`claude -p`, Sonnet) with **no tools, no MCP servers, no skills and no user settings**, in the empty `music_work/` folder, so a Discord prompt can only ever produce text. Before posting, each pattern is parsed (never run) by Strudel's own transpiler in `validator/` (Node; `npm install` there if `node_modules` is missing); on a parse error Claude gets the error and fixes the code, up to 2 times. Without the validator, patterns are posted unchecked. It all runs inside the container on Max, with Max's Claude Code login; nothing is played or run on either machine. Every posted pattern is logged in Max's `~/docker/second-shift-augie/data/music_log.jsonl` (prompt, user, model, code). Test it from a shell on Max: `docker exec second-shift-augie python music.py --model sonnet "dark tribal drums at 90 bpm"` (or `python music.py ...` on Leo, which uses Leo's own login).
