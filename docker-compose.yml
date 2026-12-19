@@ -16,7 +16,7 @@ x-common: &common
     context: .
   image: second-shift-augie:latest
   restart: unless-stopped
-  init: true
+  # (no `init: true`: the image's entrypoint is already tini)
   # Host networking: the LAN API binds Max's own interfaces, and Piper / Ollama on the LAN
   # just work.
   network_mode: host
@@ -43,8 +43,11 @@ services:
     volumes:
       - ${AUGIE_HOME:-${HOME}/docker/second-shift-augie}/config:/config:ro
       - ${AUGIE_HOME:-${HOME}/docker/second-shift-augie}/data:/data
-      # /music's `claude -p` uses the host's Claude Code login (it may refresh the token).
-      - ${HOME}/.claude/.credentials.json:/home/augie/.claude/.credentials.json
+      # /music's `claude -p` uses the host's Claude Code login. The whole folder, not just
+      # .credentials.json: Claude refreshes the login by replacing that file, which a
+      # single-file mount would not see. music.py runs with --setting-sources project and
+      # --strict-mcp-config, so the host's settings, hooks, plugins and MCP servers stay off.
+      - ${HOME}/.claude:/home/augie/.claude
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-m", "5", "http://127.0.0.1:47632/health"]
       interval: 30s
