@@ -17,12 +17,13 @@ import asyncio, json, os, random, socket, sys, time
 
 import websockets
 
+import api
+import augie_config
 import features
+import store
+from store import read_status, write_alive
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-STATUS_FILE = os.path.join(HERE, "presence_status.json")   # {"text": "...", "status": "online"}
-ALIVE_FILE = os.path.join(HERE, "presence_alive.json")     # written by the daemon, read by status.py
-LOG_FILE = os.path.join(HERE, "presence.log")
+LOG_FILE = os.path.join(augie_config.DATA_DIR, "presence.log")
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
 SINGLETON_PORT = 47631           # bound on 127.0.0.1 so a second copy exits at once
 POLL_SECONDS = 3                 # how often the status file is checked
@@ -34,6 +35,8 @@ INTENTS = INTENT_GUILDS | INTENT_GUILD_MESSAGES | INTENT_DMS | INTENT_MESSAGE_CO
 
 def log(msg):
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n"
+    if os.environ.get("AUGIE_LOG_STDOUT"):           # in the container: docker logs shows it too
+        print(line, end="", flush=True)
     try:
         if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 512_000:
             os.replace(LOG_FILE, LOG_FILE + ".1")
@@ -43,37 +46,12 @@ def log(msg):
         pass
 
 
-def token():
-    tok = open(os.path.join(HERE, ".secret"), encoding="utf-8").read().strip()
-    if not tok:
-        raise SystemExit("No bot token in .secret")
-    return tok
-
-
-def read_status():
-    """Returns (text, status). A missing or broken file means online with no text."""
-    try:
-        data = json.load(open(STATUS_FILE, encoding="utf-8"))
-        text = str(data.get("text") or "").strip()[:128]
-        status = data.get("status") if data.get("status") in ("online", "idle", "dnd") else "online"
-        return text, status
-    except (OSError, ValueError):
-        return "", "online"
+token = augie_config.token
 
 
 def presence_payload(text, status):
     activities = [{"name": "Custom Status", "type": 4, "state": text}] if text else []
     return {"since": None, "activities": activities, "status": status, "afk": False}
-
-
-def write_alive(state, **extra):
-    try:
-        tmp = ALIVE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"pid": os.getpid(), "state": state, "at": time.time(), **extra}, f)
-        os.replace(tmp, ALIVE_FILE)
-    except OSError:
-        pass
 
 
 class Session:
@@ -174,10 +152,13 @@ async def main(once=False):
     bot = features.Features(tok, log, read_status)
     session = Session(bot)
     backoff = 2
+    lan = None if once else await api.start(bot.conf, log)
     try:
         await run_forever(session, tok, once, backoff)
     finally:
         await bot.close()
+        if lan:
+            await lan.cleanup()
 
 
 async def run_forever(session, tok, once, backoff):

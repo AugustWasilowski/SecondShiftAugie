@@ -10,7 +10,7 @@ clicks it plays it in their own browser.
 import asyncio, base64, json, os, re, shutil, sys, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORK_DIR = os.path.join(HERE, "music_work")     # empty folder: no CLAUDE.md or project settings
+WORK_DIR = os.path.join(os.environ.get("AUGIE_DATA_DIR") or HERE, "music_work")  # empty: no CLAUDE.md or project settings
 MAX_CODE = 1800
 
 SYSTEM_PROMPT = """You write music as Strudel code (the JavaScript live-coding language of strudel.cc).

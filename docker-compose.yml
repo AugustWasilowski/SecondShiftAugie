@@ -1,0 +1,82 @@
+# Second Shift Augie on the home server.
+#
+#   docker compose up -d                    # the bot (service `augie`)
+#   docker compose --profile voice up -d    # also the voice helper
+#   docker compose logs -f augie
+#
+# Files on the host (AUGIE_HOME, default ~/docker/second-shift-augie):
+#   config/config.json   ids and options (copy config.example.json); "api_bind" for the LAN API
+#   config/.api_key      shared key for the LAN API (Leo's status.py / inbox.py send it)
+#   data/                status line, inbox, logs, music log
+# The bot token is read from the Discord plugin's ~/.claude/channels/discord/.env
+# (DISCORD_BOT_TOKEN), the same file the host's Claude --channels session uses.
+
+x-common: &common
+  build:
+    context: .
+  image: second-shift-augie:latest
+  restart: unless-stopped
+  init: true
+  # Host networking: the LAN API binds Max's own interfaces, and Piper / Ollama on the LAN
+  # just work.
+  network_mode: host
+  user: "${AUGIE_UID:-1000}:${AUGIE_GID:-1000}"
+  env_file:
+    - ${HOME}/.claude/channels/discord/.env
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  labels:
+    # A locally built image: nothing for Watchtower to pull.
+    com.centurylinklabs.watchtower.enable: "false"
+
+services:
+  augie:
+    <<: *common
+    # The watchdog service (scripts/augie-docker-watchdog.service) alerts when this name dies.
+    container_name: second-shift-augie
+    command: ["python", "presence.py"]
+    environment:
+      TZ: "${TZ:-America/Chicago}"
+    volumes:
+      - ${AUGIE_HOME:-${HOME}/docker/second-shift-augie}/config:/config:ro
+      - ${AUGIE_HOME:-${HOME}/docker/second-shift-augie}/data:/data
+      # /music's `claude -p` uses the host's Claude Code login (it may refresh the token).
+      - ${HOME}/.claude/.credentials.json:/home/augie/.claude/.credentials.json
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "http://127.0.0.1:47632/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 10s
+
+  # Optional: the Piper voice helper from the earlier container build (PR #37).
+  # It opens its own gateway connection; Discord's voice routing needs it to be a
+  # separate bot (AUGIE_VOICE_BOT_TOKEN), see README.
+  voice:
+    <<: *common
+    profiles: ["voice"]
+    container_name: second-shift-augie-voice
+    command: ["python", "-m", "voice"]
+    environment:
+      AUGIE_VOICE_BOT_TOKEN: "${AUGIE_VOICE_BOT_TOKEN:-}"
+      AUGIE_PIPER_URL: "${AUGIE_PIPER_URL:-http://10.0.0.72:5050}"
+      AUGIE_HTTP_BIND: "127.0.0.1:9876"
+      AUGIE_LOG_LEVEL: "${AUGIE_LOG_LEVEL:-info}"
+      AUGIE_GUILD_ID: "${AUGIE_GUILD_ID:-1100479478112735352}"
+      AUGIE_IDLE_LEAVE_SECONDS: "${AUGIE_IDLE_LEAVE_SECONDS:-600}"
+      AUGIE_TMPDIR: "/tmp/augie"
+      TZ: "${TZ:-America/Chicago}"
+    volumes:
+      # access.json (who may use voice) is the Discord plugin's allow-list.
+      - ${HOME}/.claude/channels/discord:/home/augie/.claude/channels/discord:ro
+      - /mnt/storage/shares/augie-tmp:/tmp/augie
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "http://127.0.0.1:9876/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
