@@ -10,7 +10,8 @@ Text is cut at 128 characters (Discord's limit). Keep it to the task: no secrets
 personal details; everyone in the bot's servers can read it.
 
 If config.json has "remote" (e.g. "http://10.0.0.244:47632"), the daemon runs on that
-machine: the status is sent to its LAN API and --start only checks it is up.
+machine: the status is sent to its LAN API and --start only checks it is up. The API
+answers once the status is actually on Discord, so "status on Discord" means it's showing.
 """
 import argparse, json, os, subprocess, sys, time, urllib.error, urllib.request
 
@@ -26,7 +27,7 @@ def remote_call(base, method, path, body=None):
                                  data=json.dumps(body).encode() if body is not None else None,
                                  headers={"X-Augie-Key": augie_config.api_key(), "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=20) as r:     # PUT /status waits up to 10 s
             return json.load(r)
     except urllib.error.HTTPError as e:
         if e.code == 503 and path == "/health":
@@ -48,8 +49,15 @@ def describe_alive(a):
 def main_remote(args, base):
     if args.text is not None or args.clear:
         status = "dnd" if args.dnd else "idle" if args.idle else "online"
-        rec = remote_call(base, "PUT", "/status", {"text": "" if args.clear else args.text, "status": status})["set"]
-        print(f"status set ({rec['status']}): {rec['text']!r}")
+        res = remote_call(base, "PUT", "/status", {"text": "" if args.clear else args.text, "status": status})
+        rec = res["set"]
+        if res.get("shown"):
+            print(f"status on Discord ({rec['status']}, after {res.get('after')} s): {rec['text']!r}")
+        elif "shown" in res:
+            print(f"status saved but NOT on Discord yet after {res.get('after')} s ({rec['status']}): {rec['text']!r}\n"
+                  f"  the daemon will send it once it is connected; check with: python status.py --show")
+        else:                                    # older daemon that doesn't confirm
+            print(f"status set ({rec['status']}): {rec['text']!r}")
     if args.show or args.start:
         data = remote_call(base, "GET", "/status")
         print("set:", data.get("set") or "(nothing)")

@@ -64,6 +64,7 @@ class Session:
         self.acked = True
         self.shown = None      # (text, status) last sent to Discord
         self.last_send = 0.0
+        self.poke = asyncio.Event()   # set by the LAN API so a new status goes out at once
 
     async def heartbeat(self, ws, interval):
         await asyncio.sleep(interval * random.random())
@@ -78,12 +79,22 @@ class Session:
 
     async def watch_status(self, ws):
         while True:
-            await asyncio.sleep(POLL_SECONDS)
+            try:
+                await asyncio.wait_for(self.poke.wait(), POLL_SECONDS)
+            except asyncio.TimeoutError:
+                pass
+            self.poke.clear()
             want = read_status()
+            if want != self.shown:
+                gap = MIN_UPDATE_GAP - (time.time() - self.last_send)
+                if gap > 0:                       # rate limit: wait out the gap, then send
+                    await asyncio.sleep(gap)
+                    want = read_status()
             write_alive("online", text=self.shown[0] if self.shown else "")
-            if want != self.shown and time.time() - self.last_send >= MIN_UPDATE_GAP:
+            if want != self.shown:
                 await ws.send(json.dumps({"op": 3, "d": presence_payload(*want)}))
                 self.shown, self.last_send = want, time.time()
+                write_alive("online", text=want[0])
                 log(f"status -> {want[1]}: {want[0]!r}")
 
     async def run_once(self, tok, stop_after=None):
@@ -152,7 +163,7 @@ async def main(once=False):
     bot = features.Features(tok, log, read_status)
     session = Session(bot)
     backoff = 2
-    lan = None if once else await api.start(bot.conf, log)
+    lan = None if once else await api.start(bot.conf, log, session)
     try:
         await run_forever(session, tok, once, backoff)
     finally:
