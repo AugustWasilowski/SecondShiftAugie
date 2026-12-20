@@ -1,2 +1,10 @@
+# The augie daemon (presence.py) and the LAN API. post.py, status.py and inbox.py need
+# only the standard library.
 websockets>=13
-aiohttp>=3.9
+aiohttp>=3.9,<4
+
+# Optional voice helper (python -m voice) and its augie-speak MCP bridge
+nextcord==2.6.0
+python-dotenv==1.0.1
+PyNaCl==1.5.0
+mcp>=1.2.0

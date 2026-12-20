@@ -18,11 +18,11 @@ import aiohttp
 
 import augie_config
 import music
+import store
+from store import append_inbox, unread_count
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-INBOX_FILE = os.path.join(HERE, "inbox.jsonl")
-INBOX_READ_FILE = os.path.join(HERE, "inbox_read.json")
-COMMANDS_STATE = os.path.join(HERE, "commands_registered.json")
+DATA = augie_config.DATA_DIR
+COMMANDS_STATE = os.path.join(DATA, "commands_registered.json")
 API = "https://discord.com/api/v10"
 NO_PINGS = {"parse": []}
 EPHEMERAL = 64
@@ -59,23 +59,6 @@ class RestError(Exception):
 
 def now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%S")
-
-
-def append_inbox(entry):
-    with open(INBOX_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-
-
-def unread_count():
-    try:
-        read = set(json.load(open(INBOX_READ_FILE, encoding="utf-8")))
-    except (OSError, ValueError):
-        read = set()
-    try:
-        with open(INBOX_FILE, encoding="utf-8") as f:
-            return sum(1 for line in f if line.strip() and json.loads(line)["id"] not in read)
-    except (OSError, ValueError):
-        return 0
 
 
 def ago(seconds):
@@ -152,15 +135,19 @@ class Features:
     # ---- slash command registration ------------------------------------------------------
 
     async def register_commands(self):
-        """Upserts our commands one by one, so commands other tools registered stay."""
+        """Upserts our commands one by one, so commands other tools registered stay. Runs when
+        they changed here or are missing on Discord (another tool may have wiped them)."""
         digest = hashlib.sha256(json.dumps([COMMANDS, self.guild_id], sort_keys=True).encode()).hexdigest()
+        path = f"/applications/{self.app_id}/guilds/{self.guild_id}/commands"
+        live = {c.get("name") for c in (await self.rest("GET", path) or [])}
         try:
-            if json.load(open(COMMANDS_STATE, encoding="utf-8")).get("digest") == digest:
-                return
+            same = json.load(open(COMMANDS_STATE, encoding="utf-8")).get("digest") == digest
         except (OSError, ValueError):
-            pass
+            same = False
+        if same and all(c["name"] in live for c in COMMANDS):
+            return
         for cmd in COMMANDS:
-            await self.rest("POST", f"/applications/{self.app_id}/guilds/{self.guild_id}/commands", cmd)
+            await self.rest("POST", path, cmd)
         with open(COMMANDS_STATE, "w", encoding="utf-8") as f:
             json.dump({"digest": digest, "at": now_iso(), "names": [c["name"] for c in COMMANDS]}, f)
         self.log(f"registered slash commands: {', '.join(c['name'] for c in COMMANDS)}")
@@ -324,7 +311,7 @@ class Features:
             if not started:
                 self.music_waiting -= 1
         try:
-            with open(os.path.join(HERE, "music_log.jsonl"), "a", encoding="utf-8") as f:
+            with open(os.path.join(DATA, "music_log.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps({"at": now_iso(), "user": user.get("username"), "channel_id": d.get("channel_id"),
                                     "model": model, "prompt": prompt, "code": code}, ensure_ascii=False) + "\n")
         except OSError:

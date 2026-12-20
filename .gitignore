@@ -1,23 +1,41 @@
 # secrets and local ids
 .secret
+.api_key
 .env
+.env.local
 config.json
 
 # runtime state written by the daemon and the scripts
 presence_status.json
 presence_alive.json
-presence_alive.json.tmp
 presence.log
 presence.log.1
 inbox.jsonl
 inbox_read.json
-inbox_read.json.tmp
 commands_registered.json
+music_log.jsonl
 music_work/
+data/
+*.tmp
 
+validator/node_modules/
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editor
 .idea/
 .vscode/
-music_log.jsonl
-validator/node_modules/
+*.swp
+
+# voice helper scratch
+/tmp/augie/
+temp_audio/
+*.wav
+*.mp3

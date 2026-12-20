@@ -8,13 +8,55 @@
 
 Text is cut at 128 characters (Discord's limit). Keep it to the task: no secrets, no
 personal details; everyone in the bot's servers can read it.
+
+If config.json has "remote" (e.g. "http://10.0.0.244:47632"), the daemon runs on that
+machine: the status is sent to its LAN API and --start only checks it is up.
 """
-import argparse, json, os, subprocess, sys, time
+import argparse, json, os, subprocess, sys, time, urllib.error, urllib.request
+
+import augie_config
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATUS_FILE = os.path.join(HERE, "presence_status.json")
-ALIVE_FILE = os.path.join(HERE, "presence_alive.json")
 
+
+# ---- remote daemon (LAN API) ---------------------------------------------------------------
+
+def remote_call(base, method, path, body=None):
+    req = urllib.request.Request(base.rstrip("/") + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"X-Augie-Key": augie_config.api_key(), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 503 and path == "/health":
+            return json.load(e)
+        sys.exit(f"Augie's daemon at {base} answered {e.code}: {e.read().decode(errors='replace')[:200]}")
+    except (urllib.error.URLError, OSError) as e:
+        sys.exit(f"Can't reach Augie's daemon at {base}: {e}")
+
+
+def describe_alive(a):
+    if not a:
+        return "daemon: no heartbeat yet"
+    age = int(time.time() - a.get("at", 0))
+    if a.get("state") == "online" and age < 30:
+        return f"daemon: online, showing {a.get('text', '')!r}"
+    return f"daemon: {a.get('state')} (last seen {age} s ago)"
+
+
+def main_remote(args, base):
+    if args.text is not None or args.clear:
+        status = "dnd" if args.dnd else "idle" if args.idle else "online"
+        rec = remote_call(base, "PUT", "/status", {"text": "" if args.clear else args.text, "status": status})["set"]
+        print(f"status set ({rec['status']}): {rec['text']!r}")
+    if args.show or args.start:
+        data = remote_call(base, "GET", "/status")
+        print("set:", data.get("set") or "(nothing)")
+        print(describe_alive(data.get("alive")) + f" [runs on {base}]")
+
+
+# ---- local daemon ----------------------------------------------------------------------------
 
 def pid_running(pid):
     """True if a process with this id exists (Windows: OpenProcess + exit code)."""
@@ -36,9 +78,9 @@ def pid_running(pid):
 
 
 def alive():
-    try:
-        data = json.load(open(ALIVE_FILE, encoding="utf-8"))
-    except (OSError, ValueError):
+    import store
+    data = store.read_alive()
+    if data is None:
         return None
     data["fresh"] = (data.get("state") == "online" and time.time() - data.get("at", 0) < 30
                      and pid_running(data.get("pid", 0)))
@@ -49,29 +91,17 @@ def start():
     exe = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     if not os.path.exists(exe):
         exe = sys.executable
-    flags = 0x00000008 | 0x00000200 | 0x08000000   # detached, new process group, no window
+    flags = 0x00000008 | 0x00000200 | 0x08000000 if os.name == "nt" else 0  # detached, new group, no window
     subprocess.Popen([exe, os.path.join(HERE, "presence.py")], cwd=HERE, creationflags=flags,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("text", nargs="?")
-    ap.add_argument("--clear", action="store_true")
-    ap.add_argument("--idle", action="store_true")
-    ap.add_argument("--dnd", action="store_true")
-    ap.add_argument("--show", action="store_true")
-    ap.add_argument("--start", action="store_true")
-    args = ap.parse_args()
-
+def main_local(args):
+    import store
     if args.text is not None or args.clear:
-        text = "" if args.clear else args.text.strip()[:128]
         status = "dnd" if args.dnd else "idle" if args.idle else "online"
-        tmp = STATUS_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"text": text, "status": status, "set_at": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
-        os.replace(tmp, STATUS_FILE)
-        print(f"status set ({status}): {text!r}")
+        rec = store.write_status("" if args.clear else args.text, status)
+        print(f"status set ({rec['status']}): {rec['text']!r}")
 
     state = alive()
     if args.start or ((args.text is not None or args.clear) and not (state and state["fresh"])):
@@ -82,14 +112,28 @@ def main():
             state = alive()
 
     if args.show or args.start:
-        try:
-            print("set:", json.load(open(STATUS_FILE, encoding="utf-8")))
-        except (OSError, ValueError):
-            print("set: (nothing)")
+        print("set:", store.status_record() or "(nothing)")
         if state and state["fresh"]:
             print(f"daemon: online (pid {state['pid']}), showing {state.get('text', '')!r}")
         else:
             print("daemon: not running" if not state else f"daemon: {state.get('state')} (last seen {int(time.time() - state.get('at', 0))} s ago)")
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("text", nargs="?")
+    ap.add_argument("--clear", action="store_true")
+    ap.add_argument("--idle", action="store_true")
+    ap.add_argument("--dnd", action="store_true")
+    ap.add_argument("--show", action="store_true")
+    ap.add_argument("--start", action="store_true")
+    args = ap.parse_args()
+    remote = augie_config.load().get("remote")
+    if remote:
+        main_remote(args, remote)
+    else:
+        main_local(args)
 
 
 if __name__ == "__main__":
