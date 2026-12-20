@@ -54,6 +54,7 @@ python ~/.claude/skills/discord-update/status.py --clear                        
 python ~/.claude/skills/discord-update/status.py --show                          # what is set, is the daemon alive
 ```
 
+- Setting it waits (up to 10 s) until Discord shows it. "status on Discord" means it is showing now; no need to check with --show. "NOT on Discord yet" means the daemon is reconnecting and will send it when it is back.
 - Set it when the task changes, not on every step: one short line, project and task first, 128 characters at most.
 - Everyone in the bot's servers can read it: no secrets, no personal details, nothing August wouldn't post in the channel.
 - One status for the whole machine. If several sessions set it, the last one wins, so say whose task it is when that isn't obvious.

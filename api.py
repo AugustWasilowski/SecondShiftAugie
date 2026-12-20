@@ -3,7 +3,8 @@ line and read the inbox (status.py and inbox.py use it when config.json has "rem
 
     GET  /health              no key; {"ok", "state", "at"} for health checks
     GET  /status              {"set": {...}, "alive": {...}}
-    PUT  /status              {"text": "...", "status": "online|idle|dnd"}
+    PUT  /status              {"text": "...", "status": "online|idle|dnd"}; answers once the
+                              status is on Discord: {"set", "shown": true|false, "after": s}
     GET  /inbox?scope=unread|all&since=HOURS
     POST /inbox/read          {"ids": [...]} or {"all": true}
 
@@ -11,7 +12,7 @@ Every route but /health needs the header X-Augie-Key with the key in .api_key (o
 AUGIE_API_KEY). With no key configured the API does not start. It never posts to Discord
 and never runs anything: it only reads and writes the status and inbox files.
 """
-import hmac, time
+import asyncio, hmac, time
 
 from aiohttp import web
 
@@ -19,9 +20,10 @@ import augie_config
 import store
 
 DEFAULT_BIND = "0.0.0.0:47632"
+CONFIRM_SECONDS = 10     # PUT /status waits up to this long for the status to reach Discord
 
 
-def make_app(key, log):
+def make_app(key, log, session=None):
     @web.middleware
     async def auth(request, handler):
         if request.path != "/health":
@@ -43,7 +45,17 @@ def make_app(key, log):
         body = await request.json()
         rec = store.write_status(body.get("text", ""), body.get("status", "online"))
         log(f"api: status set from {request.remote}")
-        return web.json_response({"set": rec})
+        want, began = (rec["text"], rec["status"]), time.monotonic()
+        shown = False
+        if session is not None:            # wait until the gateway has sent it to Discord
+            session.poke.set()
+            while time.monotonic() - began < CONFIRM_SECONDS:
+                if session.shown == want:
+                    shown = True
+                    break
+                await asyncio.sleep(0.2)
+        return web.json_response({"set": rec, "shown": shown,
+                                  "after": round(time.monotonic() - began, 1)})
 
     async def get_inbox(request):
         since = request.query.get("since")
@@ -61,14 +73,15 @@ def make_app(key, log):
     return app
 
 
-async def start(conf, log):
-    """Starts the API if a key is configured. Returns the runner (or None)."""
+async def start(conf, log, session=None):
+    """Starts the API if a key is configured. Returns the runner (or None). With the
+    gateway session, PUT /status answers only once the new status is on Discord."""
     key = augie_config.api_key()
     if not key:
         log("api: no .api_key / AUGIE_API_KEY; LAN API not started")
         return None
     host, _, port = (conf.get("api_bind") or DEFAULT_BIND).rpartition(":")
-    runner = web.AppRunner(make_app(key, log), access_log=None)
+    runner = web.AppRunner(make_app(key, log, session), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, host or "0.0.0.0", int(port)).start()
     log(f"api: listening on {host}:{port}")
